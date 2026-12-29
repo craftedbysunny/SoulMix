@@ -1,0 +1,34 @@
+{
+  "cue-detr-fp32.onnx": {
+    "parts": [
+      {
+        "file": "cue-detr-fp32.onnx.part1",
+        "sha256": "33875c1f66d956c2472fa19adc9bdf301b47c67cbf4f3cfb03457bcdf91006d2",
+        "size": 83517433
+      },
+      {
+        "file": "cue-detr-fp32.onnx.part2",
+        "sha256": "b974a04e1bb5e499712c398a1bcd26f9dc28dc87e3b76a63dbe288a6b3787dac",
+        "size": 83517433
+      }
+    ],
+    "sha256": "3effd239a23c026ee82f63305d8c43ae72bbbaeb22654d408fa3976e39c083cc",
+    "size": 167034866
+  },
+  "htdemucs-tensor-fp32.onnx": {
+    "parts": [
+      {
+        "file": "htdemucs-tensor-fp32.onnx.part1",
+        "sha256": "8623b69b2154373add182740642932de03ec755e0ecf3437124330ef8e36857e",
+        "size": 87135423
+      },
+      {
+        "file": "htdemucs-tensor-fp32.onnx.part2",
+        "sha256": "a3882d3f75696f8c783ee00b409e40387d6e98f01f8b515be4322723fce53fd4",
+        "size": 87135424
+      }
+    ],
+    "sha256": "0b4d5bd85e9abe3f2d80236b4d81eecb5e4fff936edd37bc86546eb6599f187d",
+    "size": 174270847
+  }
+}
