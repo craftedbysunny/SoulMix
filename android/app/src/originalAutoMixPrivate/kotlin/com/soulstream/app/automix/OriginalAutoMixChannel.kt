@@ -9,6 +9,10 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
+import java.io.FilterInputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -16,17 +20,20 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * Explicit, local-only original-engine worker. Never obtains music or models
- * from the network. Model artifacts remain in app-private storage.
- * Only an explicitly isolated private test APK can bundle the four verified
- * generated assets. First use copies them into private storage off the UI thread.
- */
+/** Local-only audio engine with an explicitly user-requested optional model
+ * download. Models are never downloaded by status, preparation or playback.
+ * Only pinned public SoulMix model bytes can be requested; audio stays local. */
 class OriginalAutoMixChannel(private val context: Context, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "com.soulstream.app/original_automix")
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val generation = AtomicLong()
+    private val downloadGeneration = AtomicLong()
+    private val downloading = AtomicBoolean(false)
+    @Volatile private var downloadBytes = 0L
+    @Volatile private var downloadError: String? = null
+    private val totalModelBytes = 342364305L
+    private val modelBase = "https://raw.githubusercontent.com/craftedbysunny/SoulMix/58e5aaec3419a622fa08ad41187c141aa0190ef6/models/"
     private val cache = File(context.cacheDir, "original-automix")
     private val models = File(context.filesDir, "original-automix-models")
     private val modelCue = File(models, "cue-detr-fp32.onnx")
@@ -47,17 +54,48 @@ class OriginalAutoMixChannel(private val context: Context, messenger: BinaryMess
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "status" -> {
-                    val request = generation.get()
+                    // While downloading, report the in-memory snapshot immediately.
+                    // A status query cannot trigger network access.
+                    if (downloading.get() || present() || !supported()) {
+                        result.success(modelStatus())
+                    } else {
+                        worker.execute {
+                            runCatching { verifyExistingModels() }
+                            main.post { result.success(modelStatus()) }
+                        }
+                    }
+                }
+                "downloadModels" -> {
+                    if (!supported()) {
+                        result.error("UNSUPPORTED_DEVICE", "Original AutoMix requires ARM64 Android", null)
+                    } else if (downloading.compareAndSet(false, true)) {
+                        val request = downloadGeneration.incrementAndGet()
+                        downloadError = null
+                        downloadBytes = 0L
+                        worker.execute { downloadModels(request) }
+                        result.success(null)
+                    } else result.success(null)
+                }
+                "cancelDownload" -> {
+                    downloadGeneration.incrementAndGet()
+                    result.success(null)
+                }
+                "removeModels" -> {
+                    downloadGeneration.incrementAndGet()
+                    generation.incrementAndGet()
+                    installed = null
                     worker.execute {
-                        val ready = runCatching {
-                            installBundledModels { generation.get() != request }
-                            present()
-                        }.getOrDefault(false)
-                        main.post { result.success(mapOf(
-                            "present" to (ready && generation.get() == request),
-                            "revision" to "b2d4df969e4d999905145cb17bc48b137b666b8b",
-                            "deviceValidated" to false
-                        )) }
+                        // Same worker as preparation: no model files are removed
+                        // while a native inference call still reads them.
+                        var ok = true
+                        for (name in filenames) {
+                            for (file in listOf(File(models, name), File(models, "$name.partial"))) {
+                                if (file.exists() && !file.delete()) ok = false
+                            }
+                        }
+                        downloadBytes = 0L
+                        downloadError = if (ok) null else "Could not remove AutoMix model files"
+                        main.post { if (ok) result.success(null) else result.error("REMOVE_FAILED", downloadError, null) }
                     }
                 }
                 "cancel" -> { generation.incrementAndGet(); result.success(null) }
@@ -142,43 +180,95 @@ class OriginalAutoMixChannel(private val context: Context, messenger: BinaryMess
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
 
-    private fun installBundledModels(canceled: () -> Boolean) {
-        if (!supported()) return
-        if (present()) return
+    private fun modelStatus(): Map<String, Any?> {
+        val ready = present()
+        return mapOf(
+            "supported" to supported(), "present" to ready,
+            "downloading" to downloading.get(),
+            "downloadedBytes" to (if (ready) totalModelBytes else downloadBytes),
+            "totalBytes" to totalModelBytes, "error" to downloadError,
+            "revision" to "b2d4df969e4d999905145cb17bc48b137b666b8b",
+            "deviceValidated" to false
+        )
+    }
+
+    private fun verifyExistingModels() {
+        if (!supported() || present() || downloading.get()) return
         val bundle = readBundle()
-        models.mkdirs()
-        for ((name, artifact) in bundle.files) {
-            if (canceled()) throw java.util.concurrent.CancellationException()
-            val target = File(models, name)
-            if (target.length() == artifact.size &&
-                fileHash(target, canceled) == artifact.sha) continue
-            require(models.usableSpace > artifact.size + 80_000_000L)
-            val partial = File(models, "$name.partial")
-            partial.delete()
-            try {
-                val digest = MessageDigest.getInstance("SHA-256")
-                var total = 0L
-                context.assets.open("$assetRoot/$name").use { src ->
-                    partial.outputStream().use { dst ->
-                        val buffer = ByteArray(1024 * 1024)
-                        while (true) {
-                            if (canceled()) throw java.util.concurrent.CancellationException()
-                            val n = src.read(buffer)
-                            if (n < 0) break
-                            total += n
-                            require(total <= artifact.size)
-                            digest.update(buffer, 0, n)
-                            dst.write(buffer, 0, n)
-                        }
-                    }
+        // Fail closed, even on app restart. Missing files are normal.
+        if (bundle.files.all { (name, artifact) ->
+                val f = File(models, name)
+                f.isFile && f.length() == artifact.size &&
+                    OptionalModelDownload.sha256(f) { false } == artifact.sha
+            }) installed = bundle
+    }
+
+    private fun downloadEntries(bundle: Bundle): List<OptionalModelDownload.Model> {
+        val bytes = context.assets.open("$assetRoot/chunks.json").use { it.readBytes() }
+        require(bytes.size < 65536)
+        val chunks = JSONObject(String(bytes, Charsets.UTF_8))
+        require(chunks.length() == 2)
+        return filenames.mapIndexed { index, name ->
+            val artifact = bundle.files.getValue(name)
+            val parts = if (index < 2) {
+                val model = chunks.getJSONObject(name)
+                require(model.getLong("size") == artifact.size && model.getString("sha256") == artifact.sha)
+                val list = model.getJSONArray("parts")
+                require(list.length() == 2)
+                (0 until list.length()).map { i ->
+                    val part = list.getJSONObject(i)
+                    val expected = "$name.part${i+1}"
+                    require(part.getString("file") == expected)
+                    OptionalModelDownload.Part(expected, part.getLong("size"), part.getString("sha256"))
                 }
-                val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-                require(total == artifact.size && actual == artifact.sha)
-                if (target.exists()) target.delete()
-                require(partial.renameTo(target))
-            } finally { partial.delete() }
+            } else listOf(OptionalModelDownload.Part(name, artifact.size, artifact.sha))
+            OptionalModelDownload.Model(name, artifact.size, artifact.sha, parts)
+        }.also { require(it.sumOf { model -> model.size } == totalModelBytes) }
+    }
+
+    private fun openPart(part: OptionalModelDownload.Part): java.io.InputStream {
+        // URL is built exclusively from the compiled pinned commit and
+        // validated filenames; no media URLs, credentials or redirects.
+        val conn = URL(modelBase + part.name).openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = false
+        conn.connectTimeout = 15000
+        conn.readTimeout = 30000
+        conn.requestMethod = "GET"
+        conn.setRequestProperty("Accept-Encoding", "identity")
+        try {
+            require(conn.responseCode == HttpURLConnection.HTTP_OK) { "SoulMix download unavailable" }
+            val length = conn.getHeaderField("Content-Length")?.toLongOrNull()
+            require(length == null || length == part.size) { "Unexpected download size" }
+            return object : FilterInputStream(conn.inputStream) {
+                override fun close() {
+                    try { super.close() } finally { conn.disconnect() }
+                }
+            }
+        } catch (problem: Exception) {
+            conn.disconnect()
+            throw problem
         }
-        installed = bundle
+    }
+
+    private fun downloadModels(request: Long) {
+        try {
+            val bundle = readBundle()
+            val entries = downloadEntries(bundle)
+            OptionalModelDownload.install(models, entries, ::openPart,
+                { downloadGeneration.get() != request },
+                { downloadBytes = it })
+            if (downloadGeneration.get() != request) throw java.util.concurrent.CancellationException()
+            installed = bundle
+        } catch (problem: java.util.concurrent.CancellationException) {
+            downloadError = null
+        } catch (problem: Exception) {
+            // Keep the error useful without exposing connection URLs or paths.
+            downloadError = if (problem.message == "Not enough storage for AutoMix models")
+                "Not enough storage for AutoMix models"
+            else "AutoMix download failed. Check connection and retry."
+        } finally {
+            downloading.set(false)
+        }
     }
 
     private fun sha(bytes: ByteArray): String =
@@ -288,6 +378,7 @@ class OriginalAutoMixChannel(private val context: Context, messenger: BinaryMess
 
     fun dispose() {
         generation.incrementAndGet()
+        downloadGeneration.incrementAndGet()
         channel.setMethodCallHandler(null)
         // A leased WAV may still be playing through the background audio service.
         // Only explicit discard or old-cache pruning removes completed leases.
