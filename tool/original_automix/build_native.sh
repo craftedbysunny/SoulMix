@@ -92,9 +92,14 @@ OUT="$W/native/arm64-v8a"
   soxr-arm64/src/libsoxr.a -Wl,--end-group -lm -ldl -o "$OUT/libautomix_decode.so"
 # Verify ABI, required JNI exports and Android 16KiB LOAD segment alignment.
 for library in "$OUT"/*.so; do
-  "$T/llvm-readelf" -h "$library" | grep -q 'AArch64'
-  "$T/llvm-readelf" -l "$library" | awk '/ LOAD / {if ($NF != "0x4000") exit 1; n++} END {if(n<1) exit 1}'
-  "$T/llvm-readelf" --dyn-syms --wide "$library" | grep -q Java_com_soulstream_app_automix_
+  # Capture complete readelf output: grep -q on a pipe can close early,
+  # making llvm-readelf fail with a broken pipe under pipefail.
+  "$T/llvm-readelf" -h "$library" > "$W/elf-header.txt"
+  "$T/llvm-readelf" -l "$library" > "$W/elf-segments.txt"
+  "$T/llvm-readelf" --dyn-syms --wide "$library" > "$W/elf-symbols.txt"
+  grep -q 'AArch64' "$W/elf-header.txt"
+  awk '/ LOAD / {if ($NF != "0x4000") bad=1; n++} END {if(n<1 || bad) exit 1}' "$W/elf-segments.txt"
+  grep -q Java_com_soulstream_app_automix_ "$W/elf-symbols.txt"
   sha256sum "$library"
 done
 echo 'Original Android JNI modules verified ARM64 API23 / 16KiB ELF alignment'
