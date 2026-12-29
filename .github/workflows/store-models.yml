@@ -1,0 +1,47 @@
+name: SoulMix original model storage and verification
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/store-models.yml'
+      - 'tool/original_automix/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Generate the original unquantized models if not already stored
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f models/chunks.json ]; then
+            python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.2.2+cpu torchaudio==2.2.2+cpu torchvision==0.17.2+cpu
+            python -m pip install -r tool/original_automix/requirements-export.txt
+            python tool/original_automix/fetch_models.py --models "$RUNNER_TEMP/checkpoints"
+            python tool/original_automix/export_models.py --models "$RUNNER_TEMP/checkpoints" --out "$RUNNER_TEMP/exports" --threads 2 --only cue
+            python tool/original_automix/export_models.py --models "$RUNNER_TEMP/checkpoints" --out "$RUNNER_TEMP/exports" --threads 2 --only demucs
+            python tool/original_automix/model_chunks.py split "$RUNNER_TEMP/exports" models
+          fi
+      - name: Assemble both original models and verify exact SHA-256
+        run: |
+          python tool/original_automix/model_chunks.py join models "$RUNNER_TEMP/joined"
+          cat "$RUNNER_TEMP/joined/manifest.json"
+      - name: Persist the original equal model halves in GitHub once
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -f models
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Store checksum-verified original AutoMix model halves'
+            git push origin HEAD:main
+          fi
+          git rev-parse HEAD
