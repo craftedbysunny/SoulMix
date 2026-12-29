@@ -39,9 +39,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git add -f models
-          if ! git diff --cached --quiet; then
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Store checksum-verified original AutoMix model halves'
-            git push origin HEAD:main
-          fi
+          # Upload one binary half per commit/push. The manifest is committed
+          # last, so a partially uploaded set is never treated as complete.
+          git config http.version HTTP/1.1
+          git config http.postBuffer 157286400
+          for file in models/cue-detr-fp32.onnx.part1 models/cue-detr-fp32.onnx.part2 models/htdemucs-tensor-fp32.onnx.part1 models/htdemucs-tensor-fp32.onnx.part2 models/cue-preprocess-tables.bin models/rhythm-mel-44100.bin models/manifest.json models/chunks.json; do
+            git add -f -- "$file"
+            if git diff --cached --quiet; then continue; fi
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Store original SoulMix $(basename "$file")"
+            want="$(git rev-parse HEAD)"
+            for attempt in 1 2 3; do
+              if git push origin HEAD:main; then break; fi
+              actual="$(git ls-remote origin refs/heads/main | cut -f1)"
+              if [ "$actual" = "$want" ]; then break; fi
+              if [ "$attempt" = 3 ]; then exit 1; fi
+              sleep "$((attempt * 3))"
+            done
+            test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$want"
+          done
           git rev-parse HEAD
