@@ -126,7 +126,8 @@ class OriginalAutoMixChannel(private val context: Context, messenger: BinaryMess
     private fun local(value: String): Boolean =
         value.startsWith("/") || Uri.parse(value).scheme == "content"
     private fun supported(): Boolean = android.os.Build.VERSION.SDK_INT >= 23 &&
-        android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a")
+        android.os.Process.is64Bit() &&
+        android.os.Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a"
     private fun present(): Boolean = supported() && installed?.files?.all { (name, value) ->
         File(models, name).length() == value.size
     } == true
