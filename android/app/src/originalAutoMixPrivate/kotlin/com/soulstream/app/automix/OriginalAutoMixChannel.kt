@@ -118,8 +118,9 @@ class OriginalAutoMixChannel(private val context: Context, messenger: BinaryMess
             }
         }
         require(artifacts.getValue(filenames[0]) == Artifact(167034866L,
-            "1e21fd7a3a838d57719d0e0515b54cde7e280785d30950da69a60afcd99a14dd"))
-        require(artifacts.getValue(filenames[1]).size in 150_000_000L..200_000_000L)
+            "3effd239a23c026ee82f63305d8c43ae72bbbaeb22654d408fa3976e39c083cc"))
+        require(artifacts.getValue(filenames[1]) == Artifact(174270847L,
+            "0b4d5bd85e9abe3f2d80236b4d81eecb5e4fff936edd37bc86546eb6599f187d"))
         require(artifacts.getValue(filenames[2]) == Artifact(533792L,
             "337fe0a4f491c0c215c9895ab69a85ddee96904f35acfc6462c29f69f8436de4"))
         require(artifacts.getValue(filenames[3]) == Artifact(524800L,
