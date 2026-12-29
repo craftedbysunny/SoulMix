@@ -1,0 +1,47 @@
+{
+  "cue_checkpoint_sha256": "195b80f5c94e4b424b417a7c04e0aac238082c584ddcb65d01be8a97c69cadd3",
+  "cue_revision": "caca89ab48f3187a98beb0fdf782e7f0626dcad2",
+  "demucs_checkpoint_sha256": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4",
+  "files": {
+    "cue-detr-fp32.onnx": {
+      "sha256": "3effd239a23c026ee82f63305d8c43ae72bbbaeb22654d408fa3976e39c083cc",
+      "size": 167034866
+    },
+    "cue-preprocess-tables.bin": {
+      "sha256": "337fe0a4f491c0c215c9895ab69a85ddee96904f35acfc6462c29f69f8436de4",
+      "size": 533792
+    },
+    "htdemucs-tensor-fp32.onnx": {
+      "sha256": "0b4d5bd85e9abe3f2d80236b4d81eecb5e4fff936edd37bc86546eb6599f187d",
+      "size": 174270847
+    },
+    "rhythm-mel-44100.bin": {
+      "sha256": "ac731832a9c3585e15c48b96defd3923a4f98f90f61d298460d62923302c3f16",
+      "size": 524800
+    }
+  },
+  "parity": {
+    "cue": {
+      "cue_checkpoint_sha256": "195b80f5c94e4b424b417a7c04e0aac238082c584ddcb65d01be8a97c69cadd3",
+      "max_box_abs_error": 1.7881393432617188e-07,
+      "max_logit_abs_error": 2.5033950805664062e-06,
+      "preprocess_original_bytes_exact": true
+    },
+    "demucs": {
+      "actual_stems": [
+        "drums",
+        "bass",
+        "other",
+        "vocals"
+      ],
+      "checkpoint_sha256": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4",
+      "frames": 343980,
+      "official_unfused_error": 1.862645149230957e-08,
+      "onnx_reconstruction_max_abs_error": 5.1390379667282104e-06,
+      "split_reconstruction_error": 0.0
+    }
+  },
+  "processor_revision": "1d5f47bd3bdd2c4bbfa585418ffe6da5028b4c0b",
+  "schema": 1,
+  "upstream": "b2d4df969e4d999905145cb17bc48b137b666b8b"
+}
